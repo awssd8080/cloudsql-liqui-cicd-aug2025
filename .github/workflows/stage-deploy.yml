@@ -1,0 +1,50 @@
+name: Stage DB Deployment
+
+on:
+  push:
+    branches:
+      - stage
+
+jobs:
+  deploy-stage:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDSQL_INSTANCE_CONNECTION: ${{ secrets.CLOUDSQL_INSTANCE_CONNECTION }}
+      DB_STAGE_URL: ${{ secrets.DB_STAGE_URL }}
+      DB_USER: ${{ secrets.DB_USER }}
+      DB_PASS: ${{ secrets.DB_PASS }}
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v3
+
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v1
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Download Cloud SQL Auth Proxy
+        run: |
+          curl -o cloud-sql-proxy <https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.8.0/cloud-sql-proxy.linux.amd64>
+          chmod +x cloud-sql-proxy
+
+      - name: Download SA Key from GCS and Start Proxy
+        run: |
+          gcloud storage cp "gs://liquikeys/key.json" sa-key.json
+          export GOOGLE_APPLICATION_CREDENTIALS="$(pwd)/sa-key.json"
+          ./cloud-sql-proxy "$CLOUDSQL_INSTANCE_CONNECTION" &
+          sleep 10
+
+      - name: Install Liquibase
+        run: |
+          curl -Lo liquibase.zip <https://github.com/liquibase/liquibase/releases/download/v4.29.2/liquibase-4.29.2.zip>
+          sudo apt-get update && sudo apt-get install -y unzip
+          unzip liquibase.zip -d liquibase-cli
+          sudo mv liquibase-cli /opt/liquibase
+          sudo ln -s /opt/liquibase/liquibase /usr/local/bin/liquibase
+          liquibase --version
+
+      - name: Run Liquibase on Stage
+        run: |
+          liquibase             --url="$DB_STAGE_URL"             --username=$DB_USER             --password=$DB_PASS             --changelog-file=db/changelog-master.xml             tag "build-${GITHUB_RUN_NUMBER}"
+          liquibase             --url="$DB_STAGE_URL"             --username=$DB_USER             --password=$DB_PASS             --changelog-file=db/changelog-master.xml             update
