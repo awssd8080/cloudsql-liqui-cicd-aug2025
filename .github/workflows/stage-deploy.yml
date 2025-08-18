@@ -11,7 +11,7 @@ jobs:
 
     env:
       CLOUDSQL_INSTANCE_CONNECTION: ${{ secrets.CLOUDSQL_INSTANCE_CONNECTION }}
-      DB_STAGE_URL: ${{ secrets.DB_STAGE_URL }}
+      DB_STAGE_URL: ${{ secrets.DB_STAGE_URL }}  # e.g. jdbc:postgresql://127.0.0.1:5432/dbname
       DB_USER: ${{ secrets.DB_USER }}
       DB_PASS: ${{ secrets.DB_PASS }}
 
@@ -19,8 +19,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Optional: Catch missing key early
-      - name: Ensure GCP key is available
+      - name: Ensure GCP_SA_KEY is set
         run: |
           if [ -z "${{ secrets.GCP_SA_KEY }}" ]; then
             echo "Missing GCP_SA_KEY secret!"
@@ -37,10 +36,13 @@ jobs:
           curl -L -o cloud-sql-proxy https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.8.0/cloud-sql-proxy.linux.amd64
           chmod +x cloud-sql-proxy
 
-      - name: Start Cloud SQL Auth Proxy
+      - name: Start Cloud SQL Proxy (Private IP)
         run: |
-          ./cloud-sql-proxy "$CLOUDSQL_INSTANCE_CONNECTION" --address 127.0.0.1 --port 5432 &
-          # Wait for the proxy to be ready
+          ./cloud-sql-proxy "$CLOUDSQL_INSTANCE_CONNECTION" \
+            --address 127.0.0.1 \
+            --port 5432 \
+            --private-ip &
+          # Wait for proxy to be ready
           for i in {1..15}; do
             nc -z 127.0.0.1 5432 && break
             sleep 1
@@ -56,9 +58,14 @@ jobs:
           sudo ln -sf /opt/liquibase/liquibase /usr/local/bin/liquibase
           liquibase --version
 
-      - name: Run Liquibase Commands
+      - name: Download PostgreSQL JDBC Driver
+        run: |
+          curl -L -o postgresql.jar https://jdbc.postgresql.org/download/postgresql-42.7.3.jar
+
+      - name: Run Liquibase (Tag + Update)
         run: |
           liquibase \
+            --classpath=./postgresql.jar \
             --url="$DB_STAGE_URL" \
             --username="$DB_USER" \
             --password="$DB_PASS" \
@@ -66,6 +73,7 @@ jobs:
             tag "build-${GITHUB_RUN_NUMBER}"
 
           liquibase \
+            --classpath=./postgresql.jar \
             --url="$DB_STAGE_URL" \
             --username="$DB_USER" \
             --password="$DB_PASS" \
